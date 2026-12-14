@@ -6,3 +6,7 @@ Simple WebUI using Javascript to operate the RBMK, includes a simulated SKALA co
 
 ISSUES:
 - Reactor coolant temperature does work properly. This is in progress so that coolant temp and steam feedback let you operate the turbine as well as use the steam loop as a heatsink
+
+<img width="1076" height="1215" alt="image" src="https://github.com/user-attachments/assets/1f19143a-2c51-4f21-b01d-e35821f90780" />
+
+
