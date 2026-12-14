@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>RBMK Reactor Simulator — Core Map</title>
+<style>
+  body { background:#1a1d21; color:#cfd6dd; font-family:'Courier New',monospace; margin:0; padding:16px; }
+  h1 { font-size:20px; color:#7fd67f; margin:0 0 12px; }
+  #wrap { display:flex; gap:20px; flex-wrap:wrap; }
+  canvas { background:#0d0f12; border:2px solid #3a4149; border-radius:6px; }
+  #panel { width:340px; }
+  .gauge { margin-bottom:8px; }
+  .gauge label { display:flex; justify-content:space-between; font-size:13px; }
+  .bar { height:14px; background:#0d0f12; border:1px solid #3a4149; border-radius:3px; overflow:hidden; }
+  .bar > div { height:100%; width:0%; transition:width .15s; }
+  .ctl { margin:12px 0; }
+  .ctl label { font-size:13px; display:block; margin-bottom:4px; }
+  input[type=range], select { width:100%; font-family:inherit; background:#0d0f12; color:#cfd6dd; border:1px solid #3a4149; }
+  button { font-family:inherit; font-size:15px; padding:10px 16px; border:none; border-radius:4px; cursor:pointer; margin:0 8px 8px 0; }
+  #scram { background:#c0392b; color:#fff; font-weight:bold; }
+  #start { background:#27ae60; color:#fff; font-weight:bold; }
+  #pause, #reset { background:#3a4149; color:#fff; }
+  #log { height:120px; overflow-y:auto; background:#0d0f12; border:1px solid #3a4149; border-radius:4px; padding:8px; font-size:12px; margin-top:12px; }
+  .warn { color:#f1c40f; } .crit { color:#e74c3c; font-weight:bold; } .ok { color:#7fd67f; }
+  #status { font-size:13px; margin-top:10px; padding:8px; border-radius:4px; background:#0d0f12; border:1px solid #3a4149; }
+  #mission { margin-top:12px; padding:10px; border:1px solid #3a4149; border-radius:4px; background:#0d0f12; font-size:13px; }
+  #mission .obj { color:#f1c40f; margin:4px 0; }
+  #mission .score { font-size:17px; color:#7fd67f; }
+  #react-panel { margin-top:12px; padding:10px; border:1px solid #3a4149; border-radius:4px; background:#0d0f12; font-size:12px; }
+  #react-panel div { display:flex; justify-content:space-between; }
+  #react-total { border-top:1px solid #3a4149; margin-top:4px; padding-top:4px; font-weight:bold; }
+  #legend { margin-top:10px; font-size:11px; line-height:1.7; }
+  .sw { display:inline-block; width:11px; height:11px; border:1px solid #000; vertical-align:-1px; margin-right:5px; }
+</style>
+</head>
+<body>
+<h1>⚛ RBMK-1000 Reactor Simulator</h1>
+<div id="wrap">
+  <canvas id="cv" width="660" height="660"></canvas>
+  <div id="panel">
+    <div class="ctl"><label>Mode:</label>
+      <select id="mode">
+        <option value="sandbox">Sandbox (free play)</option>
+        <option value="startup">Mission 1: Start-Up &amp; Power</option>
+        <option value="load">Mission 2: Grid Load Following</option>
+        <option value="emergency">Mission 3: Emergency Shutdown</option>
+      </select>
+    </div>
+
+    <div id="mission">
+      <div class="obj" id="obj">Objective: —</div>
+      <div>Time: <span id="mtime">0.0</span>s &nbsp; <span class="score">Score: <span id="mscore">0</span></span></div>
+    </div>
+
+    <div class="gauge"><label>Reactor Power <span id="vPow">0%</span></label>
+      <div class="bar"><div id="bPow" style="background:#e67e22"></div></div></div>
+    <div class="gauge"><label>Fuel Temperature <span id="vFuel">30°C</span></label>
+      <div class="bar"><div id="bFuel" style="background:#e74c3c"></div></div></div>
+    <div class="gauge"><label>Coolant Temperature <span id="vCool">30°C</span></label>
+      <div class="bar"><div id="bCool" style="background:#3498db"></div></div></div>
+    <div class="gauge"><label>Coolant Void Fraction <span id="vVoid">0%</span></label>
+      <div class="bar"><div id="bVoid" style="background:#9b59b6"></div></div></div>
+    <div class="gauge"><label>Core Damage <span id="vDmg">0%</span></label>
+      <div class="bar"><div id="bDmg" style="background:#c0392b"></div></div></div>
+
+    <div id="react-panel">
+      <div><span>Rod worth:</span><span id="rRod">0 pcm</span></div>
+      <div><span>Excess reactivity:</span><span id="rExc">+700 pcm</span></div>
+      <div><span>Fuel temp coeff:</span><span id="rTemp">0 pcm</span></div>
+      <div><span>Void coefficient:</span><span id="rVoid">0 pcm</span></div>
+      <div><span>Operator trim:</span><span id="rTrim">0 pcm</span></div>
+      <div id="react-total"><span>TOTAL:</span><span id="rTot">0 pcm</span></div>
+    </div>
+
+    <div class="ctl"><label>Control Rod Insertion: <span id="vRod">50</span>%</label>
+      <input type="range" id="rodPos" min="0" max="100" value="50"></div>
+    <div class="ctl"><label>Main Coolant Pumps: <span id="vFlow">80</span>%</label>
+      <input type="range" id="flow" min="0" max="100" value="80"></div>
+    <div class="ctl"><label>Reactivity Trim: <span id="vRea">0</span> pcm</label>
+      <input type="range" id="react" min="-500" max="500" value="0"></div>
+
+    <button id="start">▶ START</button>
+    <button id="pause">⏸ PAUSE</button>
+    <button id="scram">■ SCRAM</button>
+    <button id="reset">Reset</button>
+    <div id="status">Status: SHUTDOWN</div>
+    <div id="log"></div>
+
+    <div id="legend">
+      <span class="sw" style="background:#b9bdb2"></span> Fuel channel (graphite)
+      <span class="sw" style="background:#27ae60"></span> Control rod position<br>
+      <span class="sw" style="background:#f1c40f"></span> Monitor channel (local flux)
+      <span class="sw" style="background:#c0392b"></span> Over-limit channel<br>
+      <span class="sw" style="background:#2471a3"></span> Special / logging channel
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+// ---------- Core map geometry (matches reference layout) ----------
+const GRID = 40, CELL = 16, OFF = 10;
+const CX = (GRID - 1) / 2, CY = (GRID - 1) / 2, RAD = 19.4;
+
+function inCore(i, j) {
+  const dx = i - CX, dy = j - CY;
+  return dx*dx + dy*dy <= RAD*RAD;
+}
+function isRod(i, j)   { return i % 3 === 1 && j % 3 === 1; }          // green control rod lattice
+function isMonitor(i, j){ return (i*7 + j*11) % 23 === 0; }             // yellow/red flux monitors
+const BLUE = [];                                                          // blue ring, 12-fold symmetric
+for (let k = 0; k < 12; k++) {
+  const a = k * Math.PI / 6;
+  const bi = Math.round(CX + 9.5 * Math.cos(a)), bj = Math.round(CY + 9.5 * Math.sin(a));
+  if (inCore(bi, bj) && !isRod(bi, bj)) BLUE.push(bi + ',' + bj);
+}
+const BLUESET = new Set(BLUE);
+
+// Local flux shape (fixed spatial tilt, like a real core's power distribution)
+function localFlux(i, j) {
+  return S.N * (1 + 0.35 * Math.sin(i * 0.9 + 1.2) * Math.cos(j * 1.1 - 0.4));
+}
+
+// ---------- State ----------
+let S, M, mode = 'sandbox';
+
+function reset() {
+  S = { N:1e-3, Tfuel:30, Tcool:30, void:0, damage:0, tip:0,
+        exploded:false, critical:false, warnedVoid:false, warnedHot:false,
+        t:0, paused:false, autoStart:false };
+  $('log').innerHTML = '';
+  $('flow').disabled = false;
+  $('rodPos').value = 50; $('flow').value = 80; $('react').value = 0;
+  syncSliders();
+  initMission();
+  log('Reactor reset at 0.1% power (startup range). Press START to begin rod withdrawal.', 'ok');
+}
+
+function log(msg, cls='') {
+  const d = document.createElement('div'); if (cls) d.className = cls;
+  d.textContent = '[' + S.t.toFixed(0) + 's] ' + msg;
+  $('log').appendChild(d); $('log').scrollTop = 1e9;
+}
+
+// ---------- Missions ----------
+function initMission() {
+  mode = $('mode').value;
+  M = { time:0, score:0, done:false, hold:0, phase:0, target:0 };
+  M.obj = { sandbox:'Sandbox — operate freely. Try not to explode it.',
+    startup:'Raise power to ≥80% and HOLD it for 30 seconds.',
+    load:'Track the grid demand target within ±5% for 60s.',
+    emergency:'Run at 50-70% power, then survive the turbine trip.' }[mode];
+  $('obj').textContent = 'Objective: ' + M.obj;
+}
+
+function missionTick(dt, pct) {
+  if (M.done) return;
+  M.time += dt;
+  const alarm = S.void > 0.3 || S.Tfuel > 1000;
+  let delta = 0;
+
+  if (mode === 'startup') {
+    if (pct >= 80) { M.hold += dt; delta += dt * 10; }
+    else M.hold = Math.max(0, M.hold - dt * 2);
+    $('obj').textContent = `Objective: hold ≥80% power — ${M.hold.toFixed(0)}/30s`;
+    if (M.hold >= 30) completeMission('Grid demand met. Reactor stable!');
+  }
+  else if (mode === 'load') {
+    M.target = 60 + 20 * Math.sin(M.time / 12);
+    const err = pct - M.target;
+    if (Math.abs(err) <= 5) delta += dt * 10; else delta -= dt * 3;
+    $('obj').textContent = `Objective: track target ${M.target.toFixed(0)}% (now ${pct.toFixed(0)}%) — ${M.time.toFixed(0)}/60s`;
+    if (M.time >= 60) completeMission('Excellent load following, operator.');
+  }
+  else if (mode === 'emergency') {
+    if (M.phase === 0) {
+      $('obj').textContent = `Objective: run at 50-70% power. Trip in ${Math.max(0,15-M.time).toFixed(0)}s...`;
+      if (pct >= 50 && pct <= 70) delta += dt * 8;
+      if (M.time >= 15) {
+        M.phase = 1;
+        $('flow').value = 0; $('flow').disabled = true; syncSliders();
+        log('TURBINE TRIP! Main coolant pumps lost — SCRAM NOW!', 'crit');
+      }
+    } else {
+      $('obj').textContent = 'Objective: SCRAM and cool down (power <1%, fuel <200°C)';
+      if (pct < 1 && S.Tfuel < 200) completeMission('Reactor safely shut down. Textbook recovery.');
+    }
+  }
+
+  if (alarm && mode !== 'sandbox') delta -= dt * 4;
+  M.score = Math.max(0, M.score + delta);
+  $('mscore').textContent = M.score.toFixed(0);
+  $('mtime').textContent = M.time.toFixed(1);
+}
+
+function completeMission(msg) {
+  M.done = true;
+  const bonus = Math.round(M.score - S.damage * 10);
+  log('MISSION COMPLETE: ' + msg, 'ok');
+  log('Final score: ' + bonus, 'ok');
+  $('obj').textContent = '✔ MISSION COMPLETE — score ' + bonus + '. Reset to retry.';
+}
+
+function explode() {
+  S.exploded = true;
+  log('!!!! STEAM EXPLOSION — CORE DESTROYED !!!!', 'crit');
+  if (!M.done && mode !== 'sandbox') {
+    M.done = true;
+    $('obj').textContent = '✘ CORE DESTROYED — mission failed. Reset to retry.';
+  }
+}
+
+// ---------- Physics ----------
+function tick(dt) {
+  if (S.exploded || S.paused) return;
+  S.t += dt;
+
+  if (S.autoStart) {
+    let rp = +$('rodPos').value;
+    rp = Math.max(12, rp - 3 * dt);
+    $('rodPos').value = rp; syncSliders();
+    if (rp <= 12) { S.autoStart = false; log('Startup sequence complete — rods at 12%. Take manual control.', 'ok'); }
+  }
+
+  const rodPos = $('rodPos').value / 100;
+  const flow   = $('flow').value / 100;
+  const trim   = +$('react').value;
+
+  const rodReact  = -3000 * rodPos;
+  const excess    = 700;
+  const tempReact = -(S.Tfuel - 30) * 2.0;
+  const voidReact = S.void * 4500;
+  const totalPcm  = rodReact + excess + tempReact + voidReact + trim + S.tip;
+  const k = 1 + totalPcm / 1e5;
+
+  const LAM = 0.02;
+  S.N *= Math.exp((k - 1) / LAM * dt);
+  S.N = Math.max(1e-6, Math.min(6, S.N));
+  S.tip *= Math.exp(-dt / 3);
+
+  const power = S.N, pct = power * 100;
+
+  S.Tfuel += (power * 900 - 22 * (S.Tfuel - S.Tcool)) * dt;
+  const cooling = flow * 55 * (S.Tcool - 25) * (1 - 0.55 * S.void);
+  S.Tcool += (22 * (S.Tfuel - S.Tcool) * (1 - 0.6 * S.void) + power * 250 - cooling) * dt;
+  S.Tfuel = Math.max(25, S.Tfuel); S.Tcool = Math.max(25, S.Tcool);
+
+  const voidTarget = S.Tcool > 100 ? Math.min(1, (S.Tcool - 100) / 50 * (1 - 0.65 * flow)) : 0;
+  S.void += (voidTarget - S.void) * dt * 0.4;
+  S.void = Math.max(0, Math.min(1, S.void));
+
+  if (S.Tfuel > 1400) S.damage += (S.Tfuel - 1400) * dt * 0.004;
+  if (S.damage >= 100) explode();
+
+  if (!S.critical && S.N > 1e-2) { S.critical = true; log('*** REACTOR CRITICAL — power rising ***', 'crit'); }
+  if (S.critical && S.N < 1e-3)  { S.critical = false; log('Reactor subcritical.', 'ok'); }
+  if (S.void > 0.3 && !S.warnedVoid) { S.warnedVoid = true; log('WARNING: coolant boiling — void coefficient adding reactivity!', 'warn'); }
+  if (S.void < 0.1) S.warnedVoid = false;
+  if (S.Tfuel > 1000 && !S.warnedHot) { S.warnedHot = true; log('DANGER: fuel temperature exceeding limits!', 'crit'); }
+  if (S.Tfuel < 800) S.warnedHot = false;
+
+  missionTick(dt, pct);
+
+  const targetStr = (mode === 'load' && !M.done) ? ` (target ${M.target.toFixed(0)}%)` : '';
+  $('vPow').textContent = pct.toFixed(1) + '%' + targetStr;
+  $('bPow').style.width = Math.min(100, pct) + '%';
+  $('vFuel').textContent = S.Tfuel.toFixed(0) + '°C'; $('bFuel').style.width = Math.min(100, S.Tfuel/30) + '%';
+  $('vCool').textContent = S.Tcool.toFixed(0) + '°C'; $('bCool').style.width = Math.min(100, S.Tcool/2) + '%';
+  $('vVoid').textContent = (S.void*100).toFixed(0) + '%'; $('bVoid').style.width = S.void*100 + '%';
+  $('vDmg').textContent = S.damage.toFixed(0) + '%'; $('bDmg').style.width = S.damage + '%';
+
+  const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(0) + ' pcm';
+  $('rRod').textContent = fmt(rodReact);
+  $('rExc').textContent = fmt(excess);
+  $('rTemp').textContent = fmt(tempReact);
+  $('rVoid').textContent = fmt(voidReact);
+  $('rTrim').textContent = fmt(trim);
+  $('rTot').textContent = fmt(totalPcm);
+  $('rTot').style.color = totalPcm > 50 ? '#e74c3c' : totalPcm < -50 ? '#3498db' : '#7fd67f';
+
+  let st = 'Status: ';
+  if (pct < 1) st += 'SHUTDOWN';
+  else if (S.Tfuel > 1000) st += '⚠ CORE OVERHEATING';
+  else if (S.void > 0.3)   st += '⚠ VOIDING INSTABILITY';
+  else if (pct > 80)       st += 'HIGH POWER';
+  else st += 'OPERATING NORMALLY';
+  $('status').textContent = st;
+}
+
+// ---------- Controls ----------
+$('start').onclick = () => {
+  if (S.exploded) return;
+  S.autoStart = true; S.paused = false;
+  log('START: automatic rod withdrawal initiated...', 'ok');
+};
+$('pause').onclick = () => {
+  S.paused = !S.paused;
+  $('pause').textContent = S.paused ? '▶ RESUME' : '⏸ PAUSE';
+};
+$('scram').onclick = () => {
+  $('rodPos').value = 100; S.autoStart = false; syncSliders();
+  if (S.N > 0.15) {
+    S.tip = 1800 * Math.min(1, S.N);
+    log('SCRAM initiated — graphite tip effect injecting positive reactivity!', 'crit');
+  } else log('SCRAM initiated. Rods dropping.', 'warn');
+};
+$('reset').onclick = reset;
+$('mode').onchange = reset;
+function syncSliders() {
+  $('vRod').textContent = $('rodPos').value;
+  $('vFlow').textContent = $('flow').value;
+  $('vRea').textContent = $('react').value;
+}
+['rodPos','flow','react'].forEach(id => $(id).oninput = syncSliders);
+
+// ---------- Rendering (reference-style core map) ----------
+function draw() {
+  ctx.clearRect(0, 0, 660, 660);
+  const rodPct = Math.round(+$('rodPos').value);
+  ctx.font = '9px Courier New';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < GRID; i++) for (let j = 0; j < GRID; j++) {
+    if (!inCore(i, j)) continue;
+    const x = OFF + i * CELL, y = OFF + j * CELL;
+    const lp = localFlux(i, j);
+    const key = i + ',' + j;
+
+    // Base fuel channel: gray, tinted warm by local power
+    const heat = Math.min(1, lp * 0.9);
+    ctx.fillStyle = `rgb(${185 + heat*50},${189 - heat*30},${178 - heat*90})`;
+    ctx.fillRect(x, y, CELL, CELL);
+    ctx.strokeStyle = '#6b7069'; ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, CELL, CELL);
+
+    // Fuel channel center dot
+    if (!isRod(i, j) && !isMonitor(i, j) && !BLUESET.has(key)) {
+      ctx.fillStyle = '#1a1d21';
+      ctx.fillRect(x + CELL/2 - 1, y + CELL/2 - 1, 2, 2);
+    }
+
+    // Green control rod position cells
+    if (isRod(i, j)) {
+      ctx.fillStyle = '#27ae60';
+      ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(rodPct, x + CELL/2, y + CELL/2 + 0.5);
+    }
+    // Blue special channels
+    else if (BLUESET.has(key)) {
+      ctx.fillStyle = '#2471a3';
+      ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
+    }
+    // Monitor channels: yellow, red when over limit
+    else if (isMonitor(i, j)) {
+      const val = Math.round(lp * 100);
+      ctx.fillStyle = val > 130 ? '#c0392b' : '#f1c40f';
+      ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
+      ctx.fillStyle = '#000';
+      ctx.fillText(val, x + CELL/2, y + CELL/2 + 0.5);
+    }
+  }
+
+  if (S.exploded) {
+    ctx.fillStyle = 'rgba(255,120,0,0.55)'; ctx.fillRect(0, 0, 660, 660);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 34px Courier New';
+    ctx.fillText('💥 CORE EXPLOSION 💥', 330, 320);
+    ctx.font = '16px Courier New';
+    ctx.fillText('Press Reset to rebuild the reactor', 330, 355);
+  }
+  if (S.paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, 660, 660);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 30px Courier New';
+    ctx.fillText('⏸ PAUSED', 330, 330);
+  }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#7fd67f'; ctx.font = '13px Courier New';
+  ctx.fillText('RBMK-1000 core map — green cells = control rod insertion', OFF, 650);
+}
+
+// ---------- Main loop ----------
+reset();
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  for (let s = 0; s < 8; s++) tick(dt / 8);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
