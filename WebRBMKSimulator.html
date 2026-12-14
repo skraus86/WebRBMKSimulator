@@ -73,7 +73,7 @@
     margin:0 0 10px; font-size:12px; color:#8a8a60; text-align:center;
     letter-spacing:3px; border-bottom:1px solid #4a4a30; padding-bottom:6px;
   }
-  #ann-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
+  #ann-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
   .ann-light {
     display:flex; align-items:center; gap:8px; padding:7px 8px;
     background:#12140e; border:1px solid #2a2a1a; border-radius:3px;
@@ -164,14 +164,17 @@
       <div class="bar"><div id="bSteam" style="background:#95a5a6"></div></div></div>
     <div class="gauge"><label>Turbine Speed <span id="vTurb">0 RPM</span></label>
       <div class="bar"><div id="bTurb" style="background:#16a085"></div></div></div>
+    <div class="gauge"><label>Xenon-135 Poisoning <span id="vXe">0%</span></label>
+      <div class="bar"><div id="bXe" style="background:#8e44ad"></div></div></div>
     <div class="gauge"><label>Core Damage <span id="vDmg">0%</span></label>
       <div class="bar"><div id="bDmg" style="background:#c0392b"></div></div></div>
 
     <div id="react-panel">
       <div><span>Rod worth:</span><span id="rRod">0 pcm</span></div>
-      <div><span>Excess reactivity:</span><span id="rExc">+700 pcm</span></div>
+      <div><span>Excess reactivity:</span><span id="rExc">+1100 pcm</span></div>
       <div><span>Fuel temp coeff:</span><span id="rTemp">0 pcm</span></div>
       <div><span>Void coefficient:</span><span id="rVoid">0 pcm</span></div>
+      <div><span>Xenon poisoning:</span><span id="rXe">0 pcm</span></div>
       <div><span>ECCS (boron):</span><span id="rEccs">0 pcm</span></div>
       <div><span>Operator trim:</span><span id="rTrim">0 pcm</span></div>
       <div id="react-total"><span>TOTAL:</span><span id="rTot">0 pcm</span></div>
@@ -199,6 +202,7 @@
 <script>
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
+const fmtPcm = v => (v >= 0 ? '+' : '') + v.toFixed(0) + ' pcm';
 
 // ---------- Core map geometry ----------
 const GRID = 40, CELL = 16, OFF = 10;
@@ -231,10 +235,30 @@ function localFlux(i, j) {
 let S, M, mode = 'sandbox';
 let skalaThrottle = 0;
 
+// ---------- Thermal / steam constants ----------
+// Scale: S.N = 1.0 (100 % power) => Qf = QNOM thermal units/s
+const QNOM   = 1200;  // thermal power at 100 %
+const CFUEL  = 150;   // fuel heat capacity            (s·u/K)
+const CC     = 120;   // coolant (liquid water) capacity
+const TFLASH = 4;     // superheat -> steam flashing time constant (s)
+const LATENT = 2600;  // latent heat of vaporisation   (u per unit steam mass)
+const CST    = 6;     // steam-space capacitance: dP/dt = (m_in - m_out)/CST
+const HFC0   = 4.1;   // fuel->coolant coupling at 100 % pump flow
+const SAT_K  = 13.0;  // °C per MPa on the saturation line (sim scale)
+
+// ---------- Xenon-135 / Iodine-135 (time-compressed ×400) ----------
+const XEN_LI   = 0.012;  // I-135 decay constant  (1/s)  — real 2.87e-5
+const XEN_LX   = 0.009;  // Xe-135 decay constant (1/s)  — real 2.09e-5
+const XEN_GI   = 0.060;  // I-135 cumulative fission yield
+const XEN_GX   = 0.003;  // direct Xe-135 fission yield
+const XEN_BURN = 0.054;  // Xe-135 burn-out coefficient
+const XEN_WORTH= 120;    // pcm of poisoning per unit normalised xenon
+
 function reset() {
   S = { N:1e-3, Tfuel:30, Tcool:30, void:0, damage:0, tip:0,
         steam:0.1, turbRpm:0, eccs:false,
-        exploded:false, critical:false, warnedVoid:false, warnedHot:false,
+        I:0, X:0,
+        exploded:false, critical:false, warnedVoid:false, warnedHot:false, warnedXe:false,
         t:0, paused:false, autoStart:false };
   $('log').innerHTML = '';
   $('flow').disabled = false;
@@ -289,7 +313,7 @@ function updateSkala() {
   } else if (S.steam > 9) {
     health = 'STEAM OVERPRESSURE'; healthCls = 'sk-crit';
     recs.push('DANGER: Steam pressure critical. Open turbine valve or SCRAM.');
-  } else if (S.Tfuel > 1200) {
+  } else if (S.Tfuel > 700) {
     health = 'FUEL OVERHEAT'; healthCls = 'sk-crit';
     recs.push('Fuel temperature CRITICAL. Initiate SCRAM.');
   } else if (S.void > 0.5) {
@@ -298,7 +322,7 @@ function updateSkala() {
   } else if (S.void > 0.3) {
     health = 'COOLANT BOILING'; healthCls = 'sk-warn';
     recs.push('WARNING: Coolant boiling. Void coefficient active.');
-  } else if (S.Tfuel > 900) {
+  } else if (S.Tfuel > 550) {
     health = 'FUEL HOT'; healthCls = 'sk-warn';
     recs.push('Fuel temperature elevated. Reduce power or increase flow.');
   } else if (pct > 90) {
@@ -309,12 +333,13 @@ function updateSkala() {
     recs.push('Reactor subcritical. Ready for startup sequence.');
   }
 
-  if (!S.critical && pct < 1 && rodPct > 15) recs.push('RECOMMEND: Withdraw rods to 12-15% for criticality.');
+  if (!S.critical && pct < 1 && rodPct > 46) recs.push('RECOMMEND: Cold criticality near 44% insertion; ~9% for full power.');
   if (flow < 30 && pct > 10) recs.push('WARNING: Low coolant flow for current power level.');
   if (flow < 10 && pct > 50) recs.push('DANGER: Insufficient cooling. Increase pump speed.');
   if (S.steam > 7 && valve < 40) recs.push('RECOMMEND: Open turbine valve to relieve steam pressure.');
   if (S.steam > 3 && pct > 30 && valve < 20) recs.push('RECOMMEND: Route steam to turbine for additional cooling.');
-  if (S.Tfuel > 800 && !S.eccs) recs.push('RECOMMEND: Activate ECCS emergency cooling.');
+  if (S.Tfuel > 600 && !S.eccs) recs.push('RECOMMEND: Activate ECCS emergency cooling.');
+  if (S.X > 2.5) recs.push('XENON PEAK: reactor unstartable until Xe-135 decays (~2-3 min).');
 
   $('skala-clock').textContent = new Date().toTimeString().slice(0,8);
 
@@ -323,17 +348,19 @@ function updateSkala() {
   html += `<div class="sk-line"><span>RODS:</span><span>${rodPct.toFixed(0)}% inserted</span></div>`;
   html += `<div class="sk-line"><span>PUMPS:</span><span>${flow.toFixed(0)}%</span></div>`;
   html += `<div class="sk-line"><span>STEAM:</span><span class="${S.steam > 8 ? 'sk-crit' : ''}">${S.steam.toFixed(2)} MPa</span></div>`;
+  html += `<div class="sk-line"><span>SAT TEMP:</span><span>${(99 + SAT_K*S.steam).toFixed(0)}°C @ ${S.steam.toFixed(2)} MPa</span></div>`;
   html += `<div class="sk-line"><span>TURBINE:</span><span>${S.turbRpm.toFixed(0)} RPM (valve ${valve}%)</span></div>`;
   html += `<div class="sk-line"><span>ECCS:</span><span class="${S.eccs ? 'sk-info' : ''}">${S.eccs ? 'ACTIVE' : 'STANDBY'}</span></div>`;
-  html += `<div class="sk-line"><span>FUEL TEMP:</span><span>${S.Tfuel.toFixed(0)}°C</span></div>`;
+  html += `<div class="sk-line"><span>FUEL TEMP:</span><span class="${S.Tfuel > 600 ? 'sk-crit' : S.Tfuel > 550 ? 'sk-warn' : ''}">${S.Tfuel.toFixed(0)}°C</span></div>`;
   html += `<div class="sk-line"><span>VOID:</span><span>${(S.void*100).toFixed(0)}%</span></div>`;
+  html += `<div class="sk-line"><span>XENON:</span><span class="${S.X > 2.5 ? 'sk-warn' : ''}">${S.X.toFixed(2)} (${fmtPcm(-XEN_WORTH*S.X)})</span></div>`;
   html += `<div class="sk-line"><span>DAMAGE:</span><span class="${S.damage > 0 ? 'sk-crit' : ''}">${S.damage.toFixed(1)}%</span></div>`;
 
   if (recs.length > 0) {
     html += `<div class="sk-rec"><span class="sk-info">RECOMMENDATIONS:</span><br>`;
     recs.forEach(r => {
       const cls = r.includes('DANGER') || r.includes('CRITICAL') || r.includes('EMERGENCY') ? 'sk-crit'
-                : r.includes('WARNING') ? 'sk-warn' : 'sk-ok';
+                : r.includes('WARNING') || r.includes('XENON') ? 'sk-warn' : 'sk-ok';
       html += `<span class="${cls}">› ${r}</span><br>`;
     });
     html += `</div>`;
@@ -355,6 +382,8 @@ const ANN = [
   { id:'ann-eccs',     ru:'АВАР. СБРОС',    en:'ECCS ACTIVE',      color:'yellow' },
   { id:'ann-damage',   ru:'ПОВРЕЖДЕНИЕ',    en:'CORE DAMAGE',      color:'red' },
   { id:'ann-explode',  ru:'АВАРИЯ',         en:'ACCIDENT',         color:'red' },
+  { id:'ann-xenon',    ru:'КСЕНОН',         en:'XENON BUILDUP',    color:'yellow' },
+  { id:'ann-xpeak',    ru:'КСЕНОН-ЯМА',     en:'XENON PIT',        color:'red' },
 ];
 
 function buildAnnunciator() {
@@ -382,11 +411,10 @@ function setAnn(id, state, flash) {
 function updateAnnunciator() {
   if (!S) return;
   const pct = S.N * 100;
-  const valve = +$('turbine').value;
 
   setAnn('ann-reactor', pct > 1 ? 'green' : null);
   setAnn('ann-power', pct > 80 ? 'yellow' : null, pct > 95);
-  setAnn('ann-fuel', S.Tfuel > 1000 ? 'red' : S.Tfuel > 800 ? 'yellow' : null, S.Tfuel > 1200);
+  setAnn('ann-fuel', S.Tfuel > 600 ? 'red' : S.Tfuel > 500 ? 'yellow' : null, S.Tfuel > 700);
   setAnn('ann-coolant', S.void > 0.15 ? 'yellow' : null);
   setAnn('ann-void', S.void > 0.3 ? 'red' : null, S.void > 0.5);
   setAnn('ann-steam', S.steam > 6 ? 'red' : S.steam > 4 ? 'yellow' : null, S.steam > 8);
@@ -394,6 +422,8 @@ function updateAnnunciator() {
   setAnn('ann-eccs', S.eccs ? 'yellow' : null);
   setAnn('ann-damage', S.damage > 0 ? 'red' : null, S.damage > 25);
   setAnn('ann-explode', S.exploded ? 'red' : null, S.exploded);
+  setAnn('ann-xenon', S.X > 1.15 ? 'yellow' : null, S.X > 1.8);
+  setAnn('ann-xpeak', S.X > 2.5 ? 'red' : null, S.X > 3.2);
 }
 
 // ---------- Missions ----------
@@ -410,7 +440,7 @@ function initMission() {
 function missionTick(dt, pct) {
   if (M.done) return;
   M.time += dt;
-  const alarm = S.void > 0.3 || S.Tfuel > 1000 || S.steam > 7;
+  const alarm = S.void > 0.3 || S.Tfuel > 600 || S.steam > 7;
   let delta = 0;
 
   if (mode === 'startup') {
@@ -471,9 +501,11 @@ function tick(dt) {
   if (S.exploded || S.paused) return;
   S.t += dt;
 
+  // Automatic rod withdrawal — gentle approach, holds if power is already high
   if (S.autoStart) {
     let rp = +$('rodPos').value;
-    rp = Math.max(12, rp - 3 * dt);
+    const pctNow = S.N * 100;
+    if (pctNow < 55 && rp > 12) rp = Math.max(12, rp - 0.5 * dt);
     $('rodPos').value = rp; syncSliders();
     if (rp <= 12) { S.autoStart = false; skalaLog('SEQ', 'Rod withdrawal complete. Manual control assumed.', 'sk-info'); }
   }
@@ -483,12 +515,14 @@ function tick(dt) {
   const valve  = $('turbine').value / 100;
   const trim   = +$('react').value;
 
-  const rodReact  = -3000 * rodPos;
-  const excess    = 700;
-  const tempReact = -(S.Tfuel - 30) * 2.0;
-  const voidReact = S.void * 4500;
-  const eccsReact = S.eccs ? -800 : 0;
-  const totalPcm  = rodReact + excess + tempReact + voidReact + eccsReact + trim + S.tip;
+  // ---------- Reactivity ----------
+  const rodReact   = -2500 * rodPos;
+  const excess     = 1100;
+  const tempReact  = -(S.Tfuel - 30) * 1.7;
+  const voidReact  = S.void * 1200;
+  const xenonReact = -XEN_WORTH * S.X;
+  const eccsReact  = S.eccs ? -800 : 0;
+  const totalPcm   = rodReact + excess + tempReact + voidReact + xenonReact + eccsReact + trim + S.tip;
   const k = 1 + totalPcm / 1e5;
 
   const LAM = 0.02;
@@ -498,61 +532,96 @@ function tick(dt) {
 
   const power = S.N, pct = power * 100;
 
-  // --- Thermal / steam / turbine model ---
-  S.Tfuel += (power * 900 - 22 * (S.Tfuel - S.Tcool)) * dt;
+  // ============================================================
+  //  ENERGY CHAIN:  fission -> FUEL -> water -> STEAM -> TURBINE
+  // ============================================================
+  const Qf = power * QNOM;
 
-  const heatIn  = 22 * (S.Tfuel - S.Tcool) * (1 - 0.6 * S.void);
-  const pumpFlow = flow * 55 * (S.Tcool - 25) * (1 - 0.55 * S.void);
-  const turbineCooling = valve * 30 * Math.max(0, S.steam - 0.1);
-  const eccsCooling = S.eccs ? 90 * Math.max(0, (S.Tcool - 30) / 100) : 0;
+  // ---- 1) FUEL ----
+  const hfc = HFC0 * (0.2 + 0.8 * flow) * (1 - 0.35 * S.void);
+  const Qfc = hfc * (S.Tfuel - S.Tcool);
+  S.Tfuel += (Qf - Qfc) * dt / CFUEL;
 
-  S.Tcool += (heatIn + power * 250 - pumpFlow - turbineCooling - eccsCooling) * dt;
-  S.Tfuel = Math.max(25, S.Tfuel); S.Tcool = Math.max(25, S.Tcool);
+  // ---- 2) COOLANT ----
+  const Tsat  = 99 + SAT_K * S.steam;
+  const Qloss = 0.15 * (S.Tcool - 25);
+  const Qeccs = S.eccs ? 500 + 3 * (S.Tcool - 30) : 0;
+  const Qnet  = Qfc - Qloss - Qeccs;
 
-  // Steam generation and turbine speed
-  const steamGen = Math.max(0, (S.Tcool - 95) * 0.012 * flow * (1 - valve * 0.5));
-  const steamOut = valve * 0.9 * S.steam;
-  const reliefValve = S.steam > 10 ? (S.steam - 10) * 2 : 0;
-  S.steam += (steamGen - steamOut - reliefValve) * dt;
-  S.steam = Math.max(0.1, Math.min(12, S.steam));
+  // Loop heat-transport capacity: without pump flow the water cannot be
+  // replaced, so heat is NOT carried to the steam drum — it stays in the core.
+  const Qcap  = QNOM * 1.35 * (0.05 + 0.95 * flow);
+  const Qboil = Math.min(Math.max(0, Qnet), Qcap);
+  const Qleft = Qnet - Qboil;
 
-  const turbDrive = valve * S.steam * 4000;
-  S.turbRpm += (turbDrive - S.turbRpm * 0.35) * dt;
-  S.turbRpm = Math.max(0, S.turbRpm);
+  if (S.Tcool >= Tsat) {
+    const superheat = S.Tcool - Tsat;
+    S.Tcool += (Qleft - superheat * CC / TFLASH) * dt / CC;
+    if (S.Tcool < Tsat) S.Tcool = Tsat;
+  } else {
+    S.Tcool = Math.max(25, S.Tcool + Qnet * dt / CC);
+  }
+  S.Tfuel = Math.max(25, S.Tfuel);
 
-  const voidTarget = S.Tcool > 100 ? Math.min(1, (S.Tcool - 100) / 50 * (1 - 0.65 * flow)) : 0;
+  // ---- 3) STEAM ----
+  const mGen    = Qboil / LATENT;
+  const mTurb   = valve * 0.15 * S.steam;
+  const mRelief = S.steam > 10 ? (S.steam - 10) * 0.5 : 0;
+  S.steam += (mGen - mTurb - mRelief) * dt / CST;
+  S.steam  = Math.max(0.1, Math.min(12, S.steam));
+
+  // ---- 4) TURBINE ----
+  const pShaft    = mTurb * S.steam;
+  const rpmTarget = 4200 * (1 - Math.exp(-pShaft / 0.5));
+  S.turbRpm += (rpmTarget - S.turbRpm) * Math.min(1, dt * 1.5);
+  S.turbRpm  = Math.max(0, Math.min(4500, S.turbRpm));
+
+  // ---- 5) VOID ----
+  let voidTarget = (Qboil / QNOM) * 0.085 * (1 + 1.2 * (1 - flow)) + (Qleft / QNOM) * 0.6;
+  if (S.eccs) voidTarget *= 0.4;
+  voidTarget = Math.max(0, Math.min(1, voidTarget));
   S.void += (voidTarget - S.void) * dt * 0.4;
-  S.void = Math.max(0, Math.min(1, S.void));
+  S.void  = Math.max(0, Math.min(1, S.void));
 
-  if (S.Tfuel > 1400) S.damage += (S.Tfuel - 1400) * dt * 0.004;
+  // ---- 6) XENON-135 / IODINE-135 ----
+  S.I = Math.max(0, S.I + (XEN_GI * power - XEN_LI * S.I) * dt);
+  S.X = Math.max(0, S.X + (XEN_GX * power + XEN_LI * S.I - XEN_LX * S.X - XEN_BURN * power * S.X) * dt);
+
+  // ---------- Damage ----------
+  if (S.Tfuel > 600) S.damage += (S.Tfuel - 600) * dt * 0.0025;
   if (S.damage >= 100) explode();
 
+  // ---------- Alarms ----------
   if (!S.critical && S.N > 1e-2) { S.critical = true; skalaLog('CRIT', 'Reactor CRITICAL — neutron flux rising.', 'sk-crit'); log('*** REACTOR CRITICAL ***', 'crit'); }
   if (S.critical && S.N < 1e-3)  { S.critical = false; skalaLog('SUB', 'Reactor subcritical.', 'sk-info'); }
   if (S.void > 0.3 && !S.warnedVoid) { S.warnedVoid = true; skalaLog('ALRM', 'Coolant voiding — positive reactivity insertion.', 'sk-warn'); }
   if (S.void < 0.1) S.warnedVoid = false;
-  if (S.Tfuel > 1000 && !S.warnedHot) { S.warnedHot = true; skalaLog('ALRM', 'Fuel temperature exceeds 1000°C limit.', 'sk-crit'); }
-  if (S.Tfuel < 800) S.warnedHot = false;
+  if (S.Tfuel > 600 && !S.warnedHot) { S.warnedHot = true; skalaLog('ALRM', 'Fuel temperature exceeds 600°C limit.', 'sk-crit'); log('*** FUEL TEMPERATURE ABOVE 600°C LIMIT ***', 'crit'); }
+  if (S.Tfuel < 500) S.warnedHot = false;
+  if (S.X > 2.5 && !S.warnedXe) { S.warnedXe = true; skalaLog('XE', 'Xenon-135 peak — reactor cannot be restarted until it decays.', 'sk-warn'); log('XENON PEAK — restart precluded.', 'warn'); }
+  if (S.X < 1.0) S.warnedXe = false;
 
   missionTick(dt, pct);
 
+  // ---------- Display ----------
   $('vPow').textContent = pct.toFixed(1) + '%' + (mode === 'load' && !M.done ? ` (target ${M.target.toFixed(0)}%)` : '');
   $('bPow').style.width = Math.min(100, pct) + '%';
-  $('vFuel').textContent = S.Tfuel.toFixed(0) + '°C'; $('bFuel').style.width = Math.min(100, S.Tfuel/30) + '%';
-  $('vCool').textContent = S.Tcool.toFixed(0) + '°C'; $('bCool').style.width = Math.min(100, S.Tcool/2) + '%';
+  $('vFuel').textContent = S.Tfuel.toFixed(0) + '°C'; $('bFuel').style.width = Math.min(100, S.Tfuel/800*100) + '%';
+  $('vCool').textContent = S.Tcool.toFixed(0) + '°C'; $('bCool').style.width = Math.min(100, S.Tcool/250*100) + '%';
   $('vVoid').textContent = (S.void*100).toFixed(0) + '%'; $('bVoid').style.width = S.void*100 + '%';
   $('vSteam').textContent = S.steam.toFixed(2) + ' MPa'; $('bSteam').style.width = Math.min(100, S.steam/12*100) + '%';
-  $('vTurb').textContent = S.turbRpm.toFixed(0) + ' RPM'; $('bTurb').style.width = Math.min(100, S.turbRpm/4000*100) + '%';
+  $('vTurb').textContent = S.turbRpm.toFixed(0) + ' RPM'; $('bTurb').style.width = Math.min(100, S.turbRpm/4500*100) + '%';
+  $('vXe').textContent = (S.X*100).toFixed(0) + '%'; $('bXe').style.width = Math.min(100, S.X/4*100) + '%';
   $('vDmg').textContent = S.damage.toFixed(1) + '%'; $('bDmg').style.width = S.damage + '%';
 
-  const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(0) + ' pcm';
-  $('rRod').textContent = fmt(rodReact);
-  $('rExc').textContent = fmt(excess);
-  $('rTemp').textContent = fmt(tempReact);
-  $('rVoid').textContent = fmt(voidReact);
-  $('rEccs').textContent = fmt(eccsReact);
-  $('rTrim').textContent = fmt(trim);
-  $('rTot').textContent = fmt(totalPcm);
+  $('rRod').textContent = fmtPcm(rodReact);
+  $('rExc').textContent = fmtPcm(excess);
+  $('rTemp').textContent = fmtPcm(tempReact);
+  $('rVoid').textContent = fmtPcm(voidReact);
+  $('rXe').textContent = fmtPcm(xenonReact);
+  $('rEccs').textContent = fmtPcm(eccsReact);
+  $('rTrim').textContent = fmtPcm(trim);
+  $('rTot').textContent = fmtPcm(totalPcm);
   $('rTot').style.color = totalPcm > 50 ? '#e74c3c' : totalPcm < -50 ? '#3498db' : '#7fd67f';
 
   let st = 'Status: ';
@@ -560,7 +629,7 @@ function tick(dt) {
   else if (S.damage > 0) st += '⚠ FUEL DAMAGE ' + S.damage.toFixed(0) + '%';
   else if (pct < 1) st += 'SHUTDOWN';
   else if (S.steam > 8) st += '⚠ STEAM OVERPRESSURE';
-  else if (S.Tfuel > 1000) st += '⚠ CORE OVERHEATING';
+  else if (S.Tfuel > 600) st += '⚠ CORE OVERHEATING';
   else if (S.void > 0.3)   st += '⚠ VOIDING INSTABILITY';
   else if (pct > 80)       st += 'HIGH POWER';
   else st += 'OPERATING NORMALLY';
