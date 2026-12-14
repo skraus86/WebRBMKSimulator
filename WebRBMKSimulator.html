@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>RBMK Reactor Simulator — SKALA</title>
+<title>RBMK Reactor Simulator</title>
 <style>
   body { background:#1a1d21; color:#cfd6dd; font-family:'Courier New',monospace; margin:0; padding:16px; }
   h1 { font-size:20px; color:#7fd67f; margin:0 0 12px; }
@@ -28,10 +28,17 @@
   #react-panel { margin-top:12px; padding:10px; border:1px solid #3a4149; border-radius:4px; background:#0d0f12; font-size:12px; }
   #react-panel div { display:flex; justify-content:space-between; }
   #react-total { border-top:1px solid #3a4149; margin-top:4px; padding-top:4px; font-weight:bold; }
-  #legend { margin-top:10px; font-size:11px; line-height:1.7; }
-  .sw { display:inline-block; width:11px; height:11px; border:1px solid #000; vertical-align:-1px; margin-right:5px; }
 
-  /* SKALA terminal styling */
+  /* Legend under diagram */
+  #legend {
+    font-size:11px; line-height:1.8; padding:10px 14px;
+    background:#0d0f12; border:1px solid #3a4149; border-radius:4px;
+    width:660px; box-sizing:border-box;
+    display:flex; flex-wrap:wrap; gap:4px 18px;
+  }
+  .sw { display:inline-block; width:12px; height:12px; border:1px solid #555; vertical-align:-2px; margin-right:5px; }
+
+  /* SKALA terminal */
   #skala {
     background:#0a0f0a; border:2px solid #1a3a1a; border-radius:4px;
     padding:12px; font-family:'Courier New',monospace; font-size:12px;
@@ -48,17 +55,58 @@
     border-bottom:1px solid #1a5a1a; padding-bottom:6px; margin-bottom:8px;
     font-weight:bold; font-size:14px; display:flex; justify-content:space-between;
   }
-  #skala-body { height:160px; overflow-y:auto; line-height:1.6; }
+  #skala-body { height:140px; overflow-y:auto; line-height:1.6; }
   #skala-body::-webkit-scrollbar { width:6px; }
   #skala-body::-webkit-scrollbar-track { background:#0a0f0a; }
   #skala-body::-webkit-scrollbar-thumb { background:#1a5a1a; border-radius:3px; }
-  .sk-ok { color:#33ff33; }
-  .sk-warn { color:#ffcc00; }
-  .sk-crit { color:#ff3333; font-weight:bold; }
-  .sk-info { color:#66ffff; }
-  .sk-dim { color:#1a8a1a; }
+  .sk-ok { color:#33ff33; } .sk-warn { color:#ffcc00; } .sk-crit { color:#ff3333; font-weight:bold; }
+  .sk-info { color:#66ffff; } .sk-dim { color:#1a8a1a; }
   .sk-line { display:flex; justify-content:space-between; }
   .sk-rec { margin-top:8px; padding-top:8px; border-top:1px solid #1a5a1a; }
+
+  /* ANNUNCIATOR PANEL */
+  #annunciator {
+    background:#1c1f14; border:3px solid #4a4a30; border-radius:6px;
+    padding:14px; width:660px; box-sizing:border-box;
+    box-shadow: inset 0 0 30px rgba(0,0,0,0.5);
+  }
+  #annunciator h3 {
+    margin:0 0 10px; font-size:12px; color:#8a8a60; text-align:center;
+    letter-spacing:3px; border-bottom:1px solid #4a4a30; padding-bottom:6px;
+  }
+  #ann-grid {
+    display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;
+  }
+  .ann-light {
+    display:flex; align-items:center; gap:8px; padding:7px 8px;
+    background:#12140e; border:1px solid #2a2a1a; border-radius:3px;
+  }
+  .ann-bulb {
+    width:14px; height:14px; border-radius:50%; flex-shrink:0;
+    border:2px solid #333; background:#1a1a1a;
+    box-shadow: inset 0 0 3px rgba(0,0,0,0.8);
+    transition: all 0.15s;
+  }
+  .ann-text { display:flex; flex-direction:column; line-height:1.3; }
+  .ann-ru { font-size:10px; letter-spacing:1px; }
+  .ann-en { font-size:9px; opacity:0.7; letter-spacing:0.5px; }
+  .ann-light.on-red .ann-bulb {
+    background:#ff2200; border-color:#ff6644;
+    box-shadow: 0 0 10px #ff2200, 0 0 20px rgba(255,34,0,0.5), inset 0 0 3px rgba(255,255,255,0.3);
+  }
+  .ann-light.on-yellow .ann-bulb {
+    background:#ffcc00; border-color:#ffee66;
+    box-shadow: 0 0 10px #ffcc00, 0 0 20px rgba(255,204,0,0.4), inset 0 0 3px rgba(255,255,255,0.3);
+  }
+  .ann-light.on-green .ann-bulb {
+    background:#33ff33; border-color:#88ff88;
+    box-shadow: 0 0 10px #33ff33, 0 0 20px rgba(51,255,51,0.4), inset 0 0 3px rgba(255,255,255,0.3);
+  }
+  .ann-light.on-red { color:#ff4422; }
+  .ann-light.on-yellow { color:#ffcc00; }
+  .ann-light.on-green { color:#33ff33; }
+  .ann-light.flash { animation: annFlash 0.5s infinite; }
+  @keyframes annFlash { 50% { opacity:0.3; } }
 </style>
 </head>
 <body>
@@ -67,9 +115,23 @@
   <div id="left-col">
     <canvas id="cv" width="660" height="660"></canvas>
 
+    <div id="legend">
+      <span><span class="sw" style="background:#b9bdb2"></span> Fuel channel</span>
+      <span><span class="sw" style="background:#27ae60"></span> Control rod position</span>
+      <span><span class="sw" style="background:#2471a3"></span> Neutron detector</span>
+      <span><span class="sw" style="background:#f1c40f"></span> Aux monitor channel</span>
+      <span><span class="sw" style="background:#c0392b"></span> Over-limit channel</span>
+      <span><span class="sw" style="background:#5a1a1a"></span> Damaged channel</span>
+    </div>
+
+    <div id="annunciator">
+      <h3>ПАНЕЛЬ АВАРИЙНОЙ СИГНАЛИЗАЦИИ — EMERGENCY ANNUNCIATOR</h3>
+      <div id="ann-grid"></div>
+    </div>
+
     <div id="skala">
       <div id="skala-header">
-        <span>СИСТЕМА КОМПЬЮТЕРНОГО УЧЁТА И ЛИЙНОГО РЕГУЛИРОВАНИЯ</span>
+        <span>СИСТЕМА КОМПЬЮТЕРНОГО УЧЁТА И ЛИНИЙНОГО РЕГУЛИРОВАНИЯ</span>
         <span id="skala-clock">00:00:00</span>
       </div>
       <div id="skala-body">
@@ -125,14 +187,7 @@
     <button id="scram">■ SCRAM</button>
     <button id="reset">Reset</button>
     <div id="status">Status: SHUTDOWN</div>
-    <div id="log" style="height:120px;overflow-y:auto;background:#0d0f12;border:1px solid #3a4149;border-radius:4px;padding:8px;font-size:12px;margin-top:12px;"></div>
-
-    <div id="legend">
-      <span class="sw" style="background:#b9bdb2"></span> Fuel channel
-      <span class="sw" style="background:#27ae60"></span> Control rod<br>
-      <span class="sw" style="background:#2471a3"></span> Neutron detector
-      <span class="sw" style="background:#f1c40f"></span> Aux channel
-    </div>
+    <div id="log" style="height:100px;overflow-y:auto;background:#0d0f12;border:1px solid #3a4149;border-radius:4px;padding:8px;font-size:12px;margin-top:12px;"></div>
   </div>
 </div>
 
@@ -159,6 +214,9 @@ for (let k = 0; k < 12; k++) {
 }
 const DETSET = new Set(DETECTORS);
 
+const damageSeeds = [];
+for (let i = 0; i < GRID; i++) { damageSeeds[i] = []; for (let j = 0; j < GRID; j++) damageSeeds[i][j] = Math.random(); }
+
 function localFlux(i, j) {
   if (!S) return 0;
   return S.N * (1 + 0.35 * Math.sin(i * 0.9 + 1.2) * Math.cos(j * 1.1 - 0.4));
@@ -175,11 +233,13 @@ function reset() {
   $('log').innerHTML = '';
   $('flow').disabled = false;
   $('rodPos').value = 50; $('flow').value = 80; $('react').value = 0;
+  $('pause').textContent = '⏸ PAUSE';
   syncSliders();
   initMission();
   skalaLog('SYS', 'SKALA online. Reactor in cold shutdown.', 'sk-dim');
   skalaLog('SYS', 'Press START to initiate rod withdrawal sequence.', 'sk-info');
   updateSkala();
+  updateAnnunciator();
 }
 
 function log(msg, cls='') {
@@ -188,7 +248,7 @@ function log(msg, cls='') {
   $('log').appendChild(d); $('log').scrollTop = 1e9;
 }
 
-// ---------- SKALA output ----------
+// ---------- SKALA ----------
 function skalaLog(tag, msg, cls='sk-ok') {
   const body = $('skala-body');
   if (!body) return;
@@ -197,28 +257,27 @@ function skalaLog(tag, msg, cls='sk-ok') {
   line.textContent = `[${tag}] ${msg}`;
   body.appendChild(line);
   body.scrollTop = 1e9;
-  // Keep only last 20 lines
   while (body.children.length > 20) body.removeChild(body.firstChild);
 }
 
 function updateSkala() {
   if (!S) return;
-  
   const pct = S.N * 100;
   const rodPct = +$('rodPos').value;
   const flow = +$('flow').value;
 
-  let health = 'NOMINAL';
-  let healthCls = 'sk-ok';
+  let health = 'NOMINAL', healthCls = 'sk-ok';
   let recs = [];
 
-  // Health assessment
   if (S.exploded) {
     health = 'CORE DESTROYED'; healthCls = 'sk-crit';
     recs.push('EMERGENCY: Core destroyed. Reset required.');
   } else if (S.damage > 50) {
     health = 'CRITICAL DAMAGE'; healthCls = 'sk-crit';
     recs.push('Core integrity compromised. SCRAM immediately.');
+  } else if (S.damage > 0) {
+    health = 'FUEL DAMAGE'; healthCls = 'sk-warn';
+    recs.push('Fuel channel damage detected. Reduce power.');
   } else if (S.Tfuel > 1200) {
     health = 'FUEL OVERHEAT'; healthCls = 'sk-crit';
     recs.push('Fuel temperature CRITICAL. Initiate SCRAM.');
@@ -239,29 +298,19 @@ function updateSkala() {
     recs.push('Reactor subcritical. Ready for startup sequence.');
   }
 
-  // Startup recommendations
-  if (!S.critical && pct < 1 && rodPct > 15) {
-    recs.push('RECOMMEND: Withdraw rods to 12-15% for criticality.');
-  }
-  if (flow < 30 && pct > 10) {
-    recs.push('WARNING: Low coolant flow for current power level.');
-  }
-  if (flow < 10 && pct > 50) {
-    recs.push('DANGER: Insufficient cooling. Increase pump speed.');
-  }
+  if (!S.critical && pct < 1 && rodPct > 15) recs.push('RECOMMEND: Withdraw rods to 12-15% for criticality.');
+  if (flow < 30 && pct > 10) recs.push('WARNING: Low coolant flow for current power level.');
+  if (flow < 10 && pct > 50) recs.push('DANGER: Insufficient cooling. Increase pump speed.');
 
-  // Update clock
-  const now = new Date();
-  $('skala-clock').textContent = now.toTimeString().slice(0,8);
+  $('skala-clock').textContent = new Date().toTimeString().slice(0,8);
 
-  // Build status display
   let html = `<div class="sk-line"><span>CORE STATUS:</span><span class="${healthCls}">${health}</span></div>`;
   html += `<div class="sk-line"><span>POWER:</span><span>${pct.toFixed(1)}%</span></div>`;
   html += `<div class="sk-line"><span>RODS:</span><span>${rodPct.toFixed(0)}% inserted</span></div>`;
   html += `<div class="sk-line"><span>PUMPS:</span><span>${flow.toFixed(0)}%</span></div>`;
   html += `<div class="sk-line"><span>FUEL TEMP:</span><span>${S.Tfuel.toFixed(0)}°C</span></div>`;
   html += `<div class="sk-line"><span>VOID:</span><span>${(S.void*100).toFixed(0)}%</span></div>`;
-  html += `<div class="sk-line"><span>DAMAGE:</span><span>${S.damage.toFixed(0)}%</span></div>`;
+  html += `<div class="sk-line"><span>DAMAGE:</span><span class="${S.damage > 0 ? 'sk-crit' : ''}">${S.damage.toFixed(1)}%</span></div>`;
 
   if (recs.length > 0) {
     html += `<div class="sk-rec"><span class="sk-info">RECOMMENDATIONS:</span><br>`;
@@ -274,8 +323,55 @@ function updateSkala() {
   } else {
     html += `<div class="sk-rec"><span class="sk-ok">› All parameters within normal operating band.</span></div>`;
   }
-
   $('skala-body').innerHTML = html;
+}
+
+// ---------- ANNUNCIATOR ----------
+const ANN = [
+  { id:'ann-reactor',  ru:'РЕАКТОР',        en:'REACTOR RUN',      color:'green' },
+  { id:'ann-power',    ru:'ВЫСОК. МОЩН.',   en:'HIGH POWER',       color:'yellow' },
+  { id:'ann-fuel',     ru:'ПЕРЕГРЕВ ТВЭЛ',  en:'FUEL OVERHEAT',    color:'red' },
+  { id:'ann-coolant',  ru:'КИПЕНИЕ',        en:'COOLANT BOILING',  color:'yellow' },
+  { id:'ann-void',     ru:'ПАРООБРАЗ.',     en:'VOID INSTABILITY', color:'red' },
+  { id:'ann-damage',   ru:'ПОВРЕЖДЕНИЕ',    en:'CORE DAMAGE',      color:'red' },
+  { id:'ann-contain',  ru:'КОНТАЙНМЕНТ',    en:'CONTAINMENT',      color:'red' },
+  { id:'ann-explode',  ru:'АВАРИЯ',         en:'ACCIDENT',         color:'red' },
+];
+
+function buildAnnunciator() {
+  const grid = $('ann-grid');
+  grid.innerHTML = '';
+  ANN.forEach(a => {
+    const el = document.createElement('div');
+    el.className = 'ann-light';
+    el.id = a.id;
+    el.innerHTML = `<div class="ann-bulb"></div><div class="ann-text"><span class="ann-ru">${a.ru}</span><span class="ann-en">${a.en}</span></div>`;
+    grid.appendChild(el);
+  });
+}
+
+function setAnn(id, state, flash) {
+  const el = $(id);
+  if (!el) return;
+  el.className = 'ann-light';
+  if (state) {
+    el.classList.add('on-' + state);
+    if (flash) el.classList.add('flash');
+  }
+}
+
+function updateAnnunciator() {
+  if (!S) return;
+  const pct = S.N * 100;
+
+  setAnn('ann-reactor', pct > 1 ? 'green' : null);
+  setAnn('ann-power', pct > 80 ? 'yellow' : null, pct > 95);
+  setAnn('ann-fuel', S.Tfuel > 1000 ? 'red' : S.Tfuel > 800 ? 'yellow' : null, S.Tfuel > 1200);
+  setAnn('ann-coolant', S.void > 0.15 ? 'yellow' : null);
+  setAnn('ann-void', S.void > 0.3 ? 'red' : null, S.void > 0.5);
+  setAnn('ann-damage', S.damage > 0 ? 'red' : null, S.damage > 25);
+  setAnn('ann-contain', S.damage > 60 ? 'red' : null, S.damage > 60);
+  setAnn('ann-explode', S.exploded ? 'red' : null, S.exploded);
 }
 
 // ---------- Missions ----------
@@ -399,13 +495,12 @@ function tick(dt) {
 
   missionTick(dt, pct);
 
-  // UI updates
   $('vPow').textContent = pct.toFixed(1) + '%' + (mode === 'load' && !M.done ? ` (target ${M.target.toFixed(0)}%)` : '');
   $('bPow').style.width = Math.min(100, pct) + '%';
   $('vFuel').textContent = S.Tfuel.toFixed(0) + '°C'; $('bFuel').style.width = Math.min(100, S.Tfuel/30) + '%';
   $('vCool').textContent = S.Tcool.toFixed(0) + '°C'; $('bCool').style.width = Math.min(100, S.Tcool/2) + '%';
   $('vVoid').textContent = (S.void*100).toFixed(0) + '%'; $('bVoid').style.width = S.void*100 + '%';
-  $('vDmg').textContent = S.damage.toFixed(0) + '%'; $('bDmg').style.width = S.damage + '%';
+  $('vDmg').textContent = S.damage.toFixed(1) + '%'; $('bDmg').style.width = S.damage + '%';
 
   const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(0) + ' pcm';
   $('rRod').textContent = fmt(rodReact);
@@ -417,18 +512,20 @@ function tick(dt) {
   $('rTot').style.color = totalPcm > 50 ? '#e74c3c' : totalPcm < -50 ? '#3498db' : '#7fd67f';
 
   let st = 'Status: ';
-  if (pct < 1) st += 'SHUTDOWN';
+  if (S.exploded) st += '☢ CORE DESTROYED';
+  else if (S.damage > 0) st += '⚠ FUEL DAMAGE ' + S.damage.toFixed(0) + '%';
+  else if (pct < 1) st += 'SHUTDOWN';
   else if (S.Tfuel > 1000) st += '⚠ CORE OVERHEATING';
   else if (S.void > 0.3)   st += '⚠ VOIDING INSTABILITY';
   else if (pct > 80)       st += 'HIGH POWER';
   else st += 'OPERATING NORMALLY';
   $('status').textContent = st;
 
-  // Throttle SKALA updates to 4 Hz
   skalaThrottle += dt;
   if (skalaThrottle > 0.25) {
     skalaThrottle = 0;
     updateSkala();
+    updateAnnunciator();
   }
 }
 
@@ -473,28 +570,25 @@ function draw() {
     const x = OFF + i * CELL, y = OFF + j * CELL;
     const lp = localFlux(i, j);
     const key = i + ',' + j;
+    const seed = damageSeeds[i][j];
 
-    // Base fuel channel
     const heat = Math.min(1, lp * 0.9);
     ctx.fillStyle = `rgb(${185 + heat*50},${189 - heat*30},${178 - heat*90})`;
     ctx.fillRect(x, y, CELL, CELL);
     ctx.strokeStyle = '#6b7069'; ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, CELL, CELL);
 
-    // Fuel channel center dot
     if (!isRod(i, j) && !isAux(i, j) && !DETSET.has(key)) {
       ctx.fillStyle = '#1a1d21';
       ctx.fillRect(x + CELL/2 - 1, y + CELL/2 - 1, 2, 2);
     }
 
-    // Green control rod cells
     if (isRod(i, j)) {
       ctx.fillStyle = '#27ae60';
       ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
       ctx.fillStyle = '#fff';
       ctx.fillText(rodPct, x + CELL/2, y + CELL/2 + 0.5);
     }
-    // Blue neutron detectors
     else if (DETSET.has(key)) {
       const val = Math.round(lp * 100);
       ctx.fillStyle = '#2471a3';
@@ -502,13 +596,25 @@ function draw() {
       ctx.fillStyle = '#fff';
       ctx.fillText(val, x + CELL/2, y + CELL/2 + 0.5);
     }
-    // Yellow aux channels
     else if (isAux(i, j)) {
       const val = Math.round(lp * 100);
       ctx.fillStyle = val > 130 ? '#c0392b' : '#f1c40f';
       ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2);
       ctx.fillStyle = '#000';
       ctx.fillText(val, x + CELL/2, y + CELL/2 + 0.5);
+    }
+
+    if (S.damage > 0 && !isRod(i, j)) {
+      const dmgThreshold = seed * 100;
+      if (S.damage > dmgThreshold) {
+        ctx.fillStyle = 'rgba(90,26,26,0.75)';
+        ctx.fillRect(x, y, CELL, CELL);
+        ctx.strokeStyle = '#2a0a0a'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + CELL - 3, y + CELL - 3);
+        ctx.moveTo(x + CELL - 3, y + 3); ctx.lineTo(x + 3, y + CELL - 3);
+        ctx.stroke();
+      }
     }
   }
 
@@ -518,11 +624,14 @@ function draw() {
     ctx.fillText('💥 CORE EXPLOSION 💥', 330, 320);
     ctx.font = '16px Courier New';
     ctx.fillText('Press Reset to rebuild the reactor', 330, 355);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    return;
   }
   if (S.paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, 660, 660);
     ctx.fillStyle = '#fff'; ctx.font = 'bold 30px Courier New';
     ctx.fillText('⏸ PAUSED', 330, 330);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#7fd67f'; ctx.font = '13px Courier New';
@@ -530,6 +639,7 @@ function draw() {
 }
 
 // ---------- Main loop ----------
+buildAnnunciator();
 reset();
 let last = performance.now();
 function loop(now) {
