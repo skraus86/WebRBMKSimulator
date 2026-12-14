@@ -1,5 +1,7 @@
 Ever wanted to cause the Chernobyl incident? Or just have a fascination with RBMK series Graphite Moderated Reactors? Why not both? 
 
+Easy to use - Download the WebRBMKSimulator.html file and open with browser of choice and balance your reactor's fate!
+
 Simple WebUI using Javascript to operate the RBMK, includes a simulated SKALA computer to give you advice on what to do. Reactor displays current power and damage/destruction.
 
 ISSUES:
