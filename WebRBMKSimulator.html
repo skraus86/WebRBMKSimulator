@@ -10,10 +10,11 @@
   #left-col { display:flex; flex-direction:column; gap:12px; }
   canvas { background:#0d0f12; border:2px solid #3a4149; border-radius:6px; }
   #panel { width:340px; }
-  .gauge { margin-bottom:8px; }
-  .gauge label { display:flex; justify-content:space-between; font-size:13px; }
-  .bar { height:14px; background:#0d0f12; border:1px solid #3a4149; border-radius:3px; overflow:hidden; }
-  .bar > div { height:100%; width:0%; transition:width .15s; }
+  #gauges { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:10px; }
+  .dial { background:#0d0f12; border:1px solid #3a4149; border-radius:6px; padding:5px 0 6px; text-align:center; }
+  .dial canvas { display:block; margin:0 auto; }
+  .dial-label { font-size:9.5px; letter-spacing:0.5px; color:#8a97a3; margin-top:1px; }
+  .dial-label span { color:#e8eef2; font-weight:bold; }
   .ctl { margin:12px 0; }
   .ctl label { font-size:13px; display:block; margin-bottom:4px; }
   input[type=range], select { width:100%; font-family:inherit; background:#0d0f12; color:#cfd6dd; border:1px solid #3a4149; }
@@ -152,22 +153,7 @@
       <div>Time: <span id="mtime">0.0</span>s &nbsp; <span class="score">Score: <span id="mscore">0</span></span></div>
     </div>
 
-    <div class="gauge"><label>Reactor Power <span id="vPow">0%</span></label>
-      <div class="bar"><div id="bPow" style="background:#e67e22"></div></div></div>
-    <div class="gauge"><label>Fuel Temperature <span id="vFuel">30°C</span></label>
-      <div class="bar"><div id="bFuel" style="background:#e74c3c"></div></div></div>
-    <div class="gauge"><label>Coolant Temperature <span id="vCool">30°C</span></label>
-      <div class="bar"><div id="bCool" style="background:#3498db"></div></div></div>
-    <div class="gauge"><label>Coolant Void Fraction <span id="vVoid">0%</span></label>
-      <div class="bar"><div id="bVoid" style="background:#9b59b6"></div></div></div>
-    <div class="gauge"><label>Steam Pressure <span id="vSteam">0.1 MPa</span></label>
-      <div class="bar"><div id="bSteam" style="background:#95a5a6"></div></div></div>
-    <div class="gauge"><label>Turbine Speed <span id="vTurb">0 RPM</span></label>
-      <div class="bar"><div id="bTurb" style="background:#16a085"></div></div></div>
-    <div class="gauge"><label>Xenon-135 Poisoning <span id="vXe">0%</span></label>
-      <div class="bar"><div id="bXe" style="background:#8e44ad"></div></div></div>
-    <div class="gauge"><label>Core Damage <span id="vDmg">0%</span></label>
-      <div class="bar"><div id="bDmg" style="background:#c0392b"></div></div></div>
+    <div id="gauges"></div>
 
     <div id="react-panel">
       <div><span>Rod worth:</span><span id="rRod">0 pcm</span></div>
@@ -177,6 +163,7 @@
       <div><span>Xenon poisoning:</span><span id="rXe">0 pcm</span></div>
       <div><span>ECCS (boron):</span><span id="rEccs">0 pcm</span></div>
       <div><span>Operator trim:</span><span id="rTrim">0 pcm</span></div>
+      <div><span>Graphite tip:</span><span id="rTip">0 pcm</span></div>
       <div id="react-total"><span>TOTAL:</span><span id="rTot">0 pcm</span></div>
     </div>
 
@@ -247,15 +234,31 @@ const HFC0   = 4.1;   // fuel->coolant coupling at 100 % pump flow
 const SAT_K  = 13.0;  // °C per MPa on the saturation line (sim scale)
 
 // ---------- Xenon-135 / Iodine-135 (time-compressed ×400) ----------
+// The fission-product source is SUPPRESSED at high power: the yield per fission
+// scales as 1/(1 + XEN_SUP·P), so the equilibrium Xe-135 inventory DECREASES as
+// reactor power rises and the burn-out term XEN_BURN·P·X clears the poison fast
+// (τ ≈ 9 s at full power). Low-power operation lets xenon accumulate to ~2.5-2.9,
+// which is worth −900…−1000 pcm — nearly the entire +1100 pcm excess reactivity,
+// so the reaction truly stalls until the operator raises power to burn it off.
+// Scram from full power leaves a pit of ~4.2 (−1450 pcm): unstartable until decay.
 const XEN_LI   = 0.012;  // I-135 decay constant  (1/s)  — real 2.87e-5
 const XEN_LX   = 0.009;  // Xe-135 decay constant (1/s)  — real 2.09e-5
-const XEN_GI   = 0.060;  // I-135 cumulative fission yield
-const XEN_GX   = 0.003;  // direct Xe-135 fission yield
-const XEN_BURN = 0.054;  // Xe-135 burn-out coefficient
-const XEN_WORTH= 120;    // pcm of poisoning per unit normalised xenon
+const XEN_GI   = 0.950;  // I-135 yield (game-scaled so the pit is actually felt)
+const XEN_GX   = 0.030;  // direct Xe-135 yield (game-scaled)
+const XEN_SUP  = 8.0;    // source suppression: yield per fission ~ 1/(1+SUP·P)
+const XEN_BURN = 0.100;  // Xe-135 burn-out coefficient (∝ flux — clears xenon at power)
+const XEN_WORTH= 350;    // pcm of poisoning per unit normalised xenon
+
+// ---------- AZ-5 graphite-tip (positive-tip) effect ----------
+// When control rods move DOWN, their graphite displacers first push coolant water
+// out of the bottom of the channels, replacing neutron-absorbing water with
+// moderator. This injects a brief POSITIVE reactivity spike on every insertion —
+// fast rod movement therefore causes a minor power rise before the rods throttle
+// the chain reaction. Worth scales with flux, so it only bites on a hot core.
+const TIP_WORTH = 5500;  // pcm of positive reactivity per 100% rod insertion
 
 function reset() {
-  S = { N:1e-3, Tfuel:30, Tcool:30, void:0, damage:0, tip:0,
+  S = { N:1e-3, Tfuel:30, Tcool:30, void:0, damage:0, tip:0, lastRod:0.5,
         steam:0.1, turbRpm:0, eccs:false,
         I:0, X:0,
         exploded:false, critical:false, warnedVoid:false, warnedHot:false, warnedXe:false,
@@ -339,7 +342,8 @@ function updateSkala() {
   if (S.steam > 7 && valve < 40) recs.push('RECOMMEND: Open turbine valve to relieve steam pressure.');
   if (S.steam > 3 && pct > 30 && valve < 20) recs.push('RECOMMEND: Route steam to turbine for additional cooling.');
   if (S.Tfuel > 600 && !S.eccs) recs.push('RECOMMEND: Activate ECCS emergency cooling.');
-  if (S.X > 2.5) recs.push('XENON PEAK: reactor unstartable until Xe-135 decays (~2-3 min).');
+  if (S.X > 2.8) recs.push('XENON PEAK: reactor unstartable until Xe-135 decays (~2-3 min).');
+  else if (S.X > 1.6) recs.push('Xenon-135 accumulating — raise power to burn the poison off.');
 
   $('skala-clock').textContent = new Date().toTimeString().slice(0,8);
 
@@ -353,8 +357,12 @@ function updateSkala() {
   html += `<div class="sk-line"><span>ECCS:</span><span class="${S.eccs ? 'sk-info' : ''}">${S.eccs ? 'ACTIVE' : 'STANDBY'}</span></div>`;
   html += `<div class="sk-line"><span>FUEL TEMP:</span><span class="${S.Tfuel > 600 ? 'sk-crit' : S.Tfuel > 550 ? 'sk-warn' : ''}">${S.Tfuel.toFixed(0)}°C</span></div>`;
   html += `<div class="sk-line"><span>VOID:</span><span>${(S.void*100).toFixed(0)}%</span></div>`;
-  html += `<div class="sk-line"><span>XENON:</span><span class="${S.X > 2.5 ? 'sk-warn' : ''}">${S.X.toFixed(2)} (${fmtPcm(-XEN_WORTH*S.X)})</span></div>`;
-  html += `<div class="sk-line"><span>DAMAGE:</span><span class="${S.damage > 0 ? 'sk-crit' : ''}">${S.damage.toFixed(1)}%</span></div>`;
+  html += `<div class="sk-line"><span>XENON:</span><span class="${S.X > 1.6 ? 'sk-warn' : ''}">${S.X.toFixed(2)} (${fmtPcm(-XEN_WORTH*S.X)})</span></div>`;
+  let dmgCh = 0;
+  for (let gi = 0; gi < GRID; gi++) for (let gj = 0; gj < GRID; gj++)
+    if (!isRod(gi, gj) && damageSeeds[gi][gj] * 100 <= S.damage) dmgCh++;
+  html += `<div class="sk-line"><span>DAMAGE:</span><span class="${S.damage > 0 ? 'sk-crit' : ''}">${S.damage.toFixed(1)}% · ${dmgCh} ch</span></div>`;
+  if (S.damage > 0) html += `<div class="sk-line sk-dim"><span></span><span>permanent until RESET — degraded cooling −${(50 * S.damage / 100).toFixed(0)}%</span></div>`;
 
   if (recs.length > 0) {
     html += `<div class="sk-rec"><span class="sk-info">RECOMMENDATIONS:</span><br>`;
@@ -422,8 +430,91 @@ function updateAnnunciator() {
   setAnn('ann-eccs', S.eccs ? 'yellow' : null);
   setAnn('ann-damage', S.damage > 0 ? 'red' : null, S.damage > 25);
   setAnn('ann-explode', S.exploded ? 'red' : null, S.exploded);
-  setAnn('ann-xenon', S.X > 1.15 ? 'yellow' : null, S.X > 1.8);
-  setAnn('ann-xpeak', S.X > 2.5 ? 'red' : null, S.X > 3.2);
+  setAnn('ann-xenon', S.X > 1.5 ? 'yellow' : null, S.X > 2.2);
+  setAnn('ann-xpeak', S.X > 2.8 ? 'red' : null, S.X > 3.6);
+}
+
+// ---------- Dial gauges ----------
+const GAUGES = [
+  { key:'Pow',   label:'REACTOR POWER',   min:0, max:100,  zones:[[80,'#27ae60'],[95,'#f1c40f'],[100,'#c0392b']], val:() => S.N*100,    fmt:v => v.toFixed(1)+'%' },
+  { key:'Fuel',  label:'FUEL TEMP',       min:0, max:800,  zones:[[500,'#27ae60'],[600,'#f1c40f'],[800,'#c0392b']], val:() => S.Tfuel,   fmt:v => v.toFixed(0)+'°C' },
+  { key:'Cool',  label:'COOLANT TEMP',    min:0, max:250,  zones:[[100,'#27ae60'],[160,'#f1c40f'],[250,'#c0392b']], val:() => S.Tcool,   fmt:v => v.toFixed(0)+'°C' },
+  { key:'Void',  label:'VOID FRACTION',   min:0, max:100,  zones:[[15,'#27ae60'],[30,'#f1c40f'],[100,'#c0392b']],  val:() => S.void*100, fmt:v => v.toFixed(0)+'%' },
+  { key:'Steam', label:'STEAM PRESSURE',  min:0, max:12,   zones:[[6,'#27ae60'],[8,'#f1c40f'],[12,'#c0392b']],     val:() => S.steam,    fmt:v => v.toFixed(2)+' MPa' },
+  { key:'Turb',  label:'TURBINE SPEED',   min:0, max:4500, zones:[[4500,'#16a085']],                                val:() => S.turbRpm,  fmt:v => v.toFixed(0)+' RPM' },
+  { key:'Xe',    label:'XENON-135',       min:0, max:5,    zones:[[1.5,'#27ae60'],[2.8,'#f1c40f'],[5,'#c0392b']],  val:() => S.X,        fmt:v => v.toFixed(2) },
+  { key:'Dmg',   label:'CORE DAMAGE',     min:0, max:100,  zones:[[1,'#27ae60'],[25,'#f1c40f'],[100,'#c0392b']],   val:() => S.damage,   fmt:v => v.toFixed(1)+'%' },
+];
+
+function buildGauges() {
+  const wrap = $('gauges');
+  wrap.innerHTML = '';
+  GAUGES.forEach(g => {
+    const card = document.createElement('div');
+    card.className = 'dial';
+    const cvs  = document.createElement('canvas');
+    cvs.width = 150; cvs.height = 96;
+    const lab  = document.createElement('div');
+    lab.className = 'dial-label';
+    lab.textContent = g.label + ' ';
+    const sp = document.createElement('span');
+    sp.id = 'v' + g.key;
+    lab.appendChild(sp);
+    card.appendChild(cvs); card.appendChild(lab);
+    wrap.appendChild(card);
+    g.canvas = cvs; g.ctx = cvs.getContext('2d');
+  });
+}
+
+function drawDial(g, val) {
+  const c = g.ctx, W = g.canvas.width, H = g.canvas.height;
+  const cx = W/2, cy = H*0.55, R = 38;
+  const A0 = Math.PI*0.75, A1 = Math.PI*2.25;          // 270° sweep, like a real dial
+  c.clearRect(0, 0, W, H);
+  // background track
+  c.lineWidth = 9; c.strokeStyle = '#171b20';
+  c.beginPath(); c.arc(cx, cy, R, A0, A1); c.stroke();
+  // coloured danger zones
+  let prev = g.min;
+  g.zones.forEach(z => {
+    const lim = z[0], col = z[1];
+    const f0 = (prev - g.min)/(g.max - g.min), f1 = (lim - g.min)/(g.max - g.min);
+    c.strokeStyle = col;
+    c.beginPath(); c.arc(cx, cy, R, A0 + (A1-A0)*f0, A0 + (A1-A0)*f1); c.stroke();
+    prev = lim;
+  });
+  // tick marks
+  c.strokeStyle = '#4a545e'; c.lineWidth = 1;
+  for (let i = 0; i <= 10; i++) {
+    const a = A0 + (A1-A0)*i/10;
+    const r0 = R - 7, r1 = R - (i % 5 === 0 ? 13 : 10);
+    c.beginPath();
+    c.moveTo(cx + Math.cos(a)*r0, cy + Math.sin(a)*r0);
+    c.lineTo(cx + Math.cos(a)*r1, cy + Math.sin(a)*r1);
+    c.stroke();
+  }
+  // needle
+  const f = Math.max(0, Math.min(1, (val - g.min)/(g.max - g.min)));
+  const a = A0 + (A1-A0)*f;
+  c.strokeStyle = '#e8eef2'; c.lineWidth = 2.5; c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(cx - Math.cos(a)*6, cy - Math.sin(a)*6);
+  c.lineTo(cx + Math.cos(a)*(R - 5), cy + Math.sin(a)*(R - 5));
+  c.stroke();
+  c.lineCap = 'butt';
+  // hub
+  c.fillStyle = '#5a6570';
+  c.beginPath(); c.arc(cx, cy, 4, 0, Math.PI*2); c.fill();
+}
+
+function drawGauges() {
+  if (!S) return;
+  GAUGES.forEach(g => {
+    const v = g.val();
+    const sp = $('v' + g.key);
+    if (sp) sp.textContent = g.fmt(v);
+    drawDial(g, v);
+  });
 }
 
 // ---------- Missions ----------
@@ -515,6 +606,14 @@ function tick(dt) {
   const valve  = $('turbine').value / 100;
   const trim   = +$('react').value;
 
+  // ---------- AZ-5 graphite-tip effect ----------
+  // Any rod INSERTION (rodPos increasing) displaces water with graphite and adds
+  // positive reactivity proportional to how fast/far the rods move and to flux.
+  // Withdrawal (dIns < 0) adds nothing. The tip term decays with τ ≈ 3 s below.
+  const dIns = rodPos - S.lastRod;
+  if (dIns > 0) S.tip += dIns * TIP_WORTH * Math.min(1, S.N);
+  S.lastRod = rodPos;
+
   // ---------- Reactivity ----------
   const rodReact   = -2500 * rodPos;
   const excess     = 1100;
@@ -538,7 +637,8 @@ function tick(dt) {
   const Qf = power * QNOM;
 
   // ---- 1) FUEL ----
-  const hfc = HFC0 * (0.2 + 0.8 * flow) * (1 - 0.35 * S.void);
+  const dmgFactor = 1 - 0.5 * (S.damage / 100);   // permanent loss of channel cooling
+  const hfc = HFC0 * (0.2 + 0.8 * flow) * (1 - 0.35 * S.void) * dmgFactor;
   const Qfc = hfc * (S.Tfuel - S.Tcool);
   S.Tfuel += (Qf - Qfc) * dt / CFUEL;
 
@@ -584,11 +684,26 @@ function tick(dt) {
   S.void  = Math.max(0, Math.min(1, S.void));
 
   // ---- 6) XENON-135 / IODINE-135 ----
-  S.I = Math.max(0, S.I + (XEN_GI * power - XEN_LI * S.I) * dt);
-  S.X = Math.max(0, S.X + (XEN_GX * power + XEN_LI * S.I - XEN_LX * S.X - XEN_BURN * power * S.X) * dt);
+  // Source term is power-suppressed: yield per fission = 1/(1 + XEN_SUP·P).
+  // At high flux burn-out (XEN_BURN·P·X) outpaces the falling yield, so xenon is
+  // burned off; at low flux it accumulates and suppresses power until burned off.
+  const xenSrc = power / (1 + XEN_SUP * power);
+  S.I = Math.max(0, S.I + (XEN_GI * xenSrc - XEN_LI * S.I) * dt);
+  S.X = Math.max(0, S.X + (XEN_GX * xenSrc + XEN_LI * S.I - XEN_LX * S.X - XEN_BURN * power * S.X) * dt);
 
-  // ---------- Damage ----------
-  if (S.Tfuel > 600) S.damage += (S.Tfuel - 600) * dt * 0.0025;
+  // ---------- Damage (PERMANENT until reactor Reset) ----------
+  // Fuel damage never heals. Once channels are damaged they stay damaged for the
+  // rest of the run: they are marked on the core map, shown on SKALA, the
+  // annunciator and the status bar, and they permanently degrade coolant-side
+  // heat transfer (see hfc). Only the Reset button clears accumulated damage.
+  if (S.Tfuel > 600) {
+    const dmgBefore = S.damage;
+    S.damage = Math.min(100, S.damage + (S.Tfuel - 600) * dt * 0.0025);
+    if (dmgBefore === 0) {
+      skalaLog('DMG', 'Fuel channel damage — PERMANENT until reactor Reset.', 'sk-crit');
+      log('*** FUEL CHANNEL DAMAGE — permanent until RESET ***', 'crit');
+    }
+  }
   if (S.damage >= 100) explode();
 
   // ---------- Alarms ----------
@@ -598,21 +713,14 @@ function tick(dt) {
   if (S.void < 0.1) S.warnedVoid = false;
   if (S.Tfuel > 600 && !S.warnedHot) { S.warnedHot = true; skalaLog('ALRM', 'Fuel temperature exceeds 600°C limit.', 'sk-crit'); log('*** FUEL TEMPERATURE ABOVE 600°C LIMIT ***', 'crit'); }
   if (S.Tfuel < 500) S.warnedHot = false;
-  if (S.X > 2.5 && !S.warnedXe) { S.warnedXe = true; skalaLog('XE', 'Xenon-135 peak — reactor cannot be restarted until it decays.', 'sk-warn'); log('XENON PEAK — restart precluded.', 'warn'); }
-  if (S.X < 1.0) S.warnedXe = false;
+  if (S.X > 2.8 && !S.warnedXe) { S.warnedXe = true; skalaLog('XE', 'Xenon-135 peak — reactor cannot be restarted until it decays.', 'sk-warn'); log('XENON PEAK — restart precluded.', 'warn'); }
+  if (S.X < 1.2) S.warnedXe = false;
 
   missionTick(dt, pct);
 
   // ---------- Display ----------
+  drawGauges();
   $('vPow').textContent = pct.toFixed(1) + '%' + (mode === 'load' && !M.done ? ` (target ${M.target.toFixed(0)}%)` : '');
-  $('bPow').style.width = Math.min(100, pct) + '%';
-  $('vFuel').textContent = S.Tfuel.toFixed(0) + '°C'; $('bFuel').style.width = Math.min(100, S.Tfuel/800*100) + '%';
-  $('vCool').textContent = S.Tcool.toFixed(0) + '°C'; $('bCool').style.width = Math.min(100, S.Tcool/250*100) + '%';
-  $('vVoid').textContent = (S.void*100).toFixed(0) + '%'; $('bVoid').style.width = S.void*100 + '%';
-  $('vSteam').textContent = S.steam.toFixed(2) + ' MPa'; $('bSteam').style.width = Math.min(100, S.steam/12*100) + '%';
-  $('vTurb').textContent = S.turbRpm.toFixed(0) + ' RPM'; $('bTurb').style.width = Math.min(100, S.turbRpm/4500*100) + '%';
-  $('vXe').textContent = (S.X*100).toFixed(0) + '%'; $('bXe').style.width = Math.min(100, S.X/4*100) + '%';
-  $('vDmg').textContent = S.damage.toFixed(1) + '%'; $('bDmg').style.width = S.damage + '%';
 
   $('rRod').textContent = fmtPcm(rodReact);
   $('rExc').textContent = fmtPcm(excess);
@@ -621,6 +729,7 @@ function tick(dt) {
   $('rXe').textContent = fmtPcm(xenonReact);
   $('rEccs').textContent = fmtPcm(eccsReact);
   $('rTrim').textContent = fmtPcm(trim);
+  $('rTip').textContent = fmtPcm(S.tip);
   $('rTot').textContent = fmtPcm(totalPcm);
   $('rTot').style.color = totalPcm > 50 ? '#e74c3c' : totalPcm < -50 ? '#3498db' : '#7fd67f';
 
@@ -656,8 +765,10 @@ $('pause').onclick = () => {
 };
 $('scram').onclick = () => {
   $('rodPos').value = 100; S.autoStart = false; syncSliders();
+  // The positive-tip spike is injected by the generic AZ-5 mechanism in tick():
+  // the jump to 100% insertion produces a large dIns, so the graphite displacers
+  // add reactivity automatically, scaled by flux (∝ min(1, S.N)).
   if (S.N > 0.15) {
-    S.tip = 1800 * Math.min(1, S.N);
     skalaLog('AZ-5', 'SCRAM initiated — graphite tip effect detected!', 'sk-crit');
     log('SCRAM initiated — graphite tip effect injecting positive reactivity!', 'crit');
   } else skalaLog('AZ-5', 'SCRAM initiated. All rods fully inserted.', 'sk-warn');
@@ -767,6 +878,7 @@ function draw() {
 
 // ---------- Main loop ----------
 buildAnnunciator();
+buildGauges();
 reset();
 let last = performance.now();
 function loop(now) {
